@@ -12,6 +12,9 @@ const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 
 export const isSupabaseConfigured = Boolean(url && anonKey);
 
+/** Project URL (public), or null when Supabase is not configured. */
+export const supabaseUrl: string | null = url ?? null;
+
 let client: SupabaseClient | null = null;
 
 export function getSupabase(): SupabaseClient | null {

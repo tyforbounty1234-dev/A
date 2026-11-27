@@ -11,8 +11,10 @@ import type {
 } from '../../domain/ai/contract';
 import type { Recommendation } from '../../domain/ai/mistakes';
 import type { Word } from '../../domain/types';
+import type { Utterance } from '../../domain/voice/contract';
 import { Pill, Row, SectionLabel, T } from '../components';
 import { radius, space, usePalette } from '../theme';
+import { SpeakButton } from '../voice/SpeakButton';
 
 function Bullets({ items }: { items: string[] }) {
   const c = usePalette();
@@ -29,13 +31,25 @@ function Bullets({ items }: { items: string[] }) {
   );
 }
 
-function EnJa({ en, ja, note }: { en: string; ja: string; note?: string }) {
+/** Voice context for one tutor answer: what produced it and the explanation around it (never spoken). */
+interface Speak {
+  id: string;
+  source: string;
+  surroundingText?: string;
+}
+
+function EnJa({ en, ja, note, speak }: { en: string; ja: string; note?: string; speak?: Speak }) {
   const c = usePalette();
   return (
     <View style={[styles.example, { borderColor: c.line }]}>
-      <T variant="heading" style={{ fontWeight: '500' }}>
-        {en}
-      </T>
+      <Row gap={space.sm} style={{ alignItems: 'flex-start' }}>
+        <T variant="heading" style={{ fontWeight: '500', flex: 1 }}>
+          {en}
+        </T>
+        {speak ? (
+          <SpeakButton id={speak.id} utterances={[{ text: en, role: 'example', note: ja }]} context={{ source: speak.source, surroundingText: speak.surroundingText }} />
+        ) : null}
+      </Row>
       <T color={c.muted}>{ja}</T>
       {note ? (
         <T variant="small" color={c.accent}>
@@ -90,17 +104,19 @@ function Explain({ c: x }: { c: ExplainContent }) {
   );
 }
 
-function Examples({ c: x }: { c: ExamplesContent }) {
+function Examples({ c: x, id }: { c: ExamplesContent; id: string }) {
+  const all: Utterance[] = x.examples.slice(0, 8).map((e) => ({ text: e.en, role: 'example', note: e.ja }));
   return (
     <View style={{ gap: space.sm }}>
+      {all.length > 1 && <SpeakButton id={`${id}:all`} utterances={all} context={{ source: 'examples' }} label="続けて聞く" />}
       {x.examples.map((e, i) => (
-        <EnJa key={i} en={e.en} ja={e.ja} note={e.noteJa} />
+        <EnJa key={i} en={e.en} ja={e.ja} note={e.noteJa} speak={{ id: `${id}:${i}`, source: 'examples' }} />
       ))}
     </View>
   );
 }
 
-function Compare({ c: x }: { c: CompareContent }) {
+function Compare({ c: x, id }: { c: CompareContent; id: string }) {
   const c = usePalette();
   return (
     <View style={{ gap: space.md }}>
@@ -112,7 +128,7 @@ function Compare({ c: x }: { c: CompareContent }) {
             <T color={c.muted}>{it.coreJa}</T>
           </Row>
           <T variant="small">{it.nuanceJa}</T>
-          <EnJa en={it.example.en} ja={it.example.ja} />
+          <EnJa en={it.example.en} ja={it.example.ja} speak={{ id: `${id}:${it.word}`, source: 'compare', surroundingText: it.nuanceJa }} />
         </View>
       ))}
       {x.tipJa ? (
@@ -127,7 +143,7 @@ function Compare({ c: x }: { c: CompareContent }) {
   );
 }
 
-function Context({ c: x }: { c: ContextContent }) {
+function Context({ c: x, id }: { c: ContextContent; id: string }) {
   const c = usePalette();
   return (
     <View style={{ gap: space.sm }}>
@@ -136,14 +152,17 @@ function Context({ c: x }: { c: ContextContent }) {
         <Pill label={x.matchesDictionarySense ? '辞書の意味どおり' : '辞書にない使い方'} tone={x.matchesDictionarySense ? 'ok' : 'warn'} />
       </Row>
       <T>{x.explanationJa}</T>
-      <T variant="small" color={c.muted}>
-        言い換え: {x.paraphraseEn}
-      </T>
+      <Row gap={space.sm} style={{ alignItems: 'center' }}>
+        <T variant="small" color={c.muted} style={{ flex: 1 }}>
+          言い換え: {x.paraphraseEn}
+        </T>
+        <SpeakButton id={`${id}:para`} utterances={[{ text: x.paraphraseEn, role: 'paraphrase' }]} context={{ source: 'context', surroundingText: x.explanationJa }} />
+      </Row>
     </View>
   );
 }
 
-function Exercises({ c: x }: { c: ExercisesContent }) {
+function Exercises({ c: x, id }: { c: ExercisesContent; id: string }) {
   const c = usePalette();
   const [chosen, setChosen] = useState<(number | null)[]>(() => x.items.map(() => null));
   return (
@@ -181,6 +200,12 @@ function Exercises({ c: x }: { c: ExercisesContent }) {
                   {pick === it.answerIndex ? '正解' : `不正解（正解: ${it.options[it.answerIndex]}）`}
                 </T>
                 <T variant="small">{it.explanationJa}</T>
+                <SpeakButton
+                  id={`${id}:ex${i}`}
+                  utterances={[{ text: it.sentence.replace(/_{3,}/, it.options[it.answerIndex] ?? '____'), role: 'feedback', note: it.explanationJa }]}
+                  context={{ source: 'exercises', learner: { lastAnswerCorrect: pick === it.answerIndex } }}
+                  label="正しい文を聞く"
+                />
               </View>
             )}
           </View>
@@ -238,17 +263,18 @@ export function TutorResultView({
   wordsById: ReadonlyMap<string, Word>;
   onAction: (r: Recommendation) => void;
 }) {
+  const id = `${response.kind}:${response.generatedAt}`;
   switch (response.kind) {
     case 'explain':
       return <Explain c={response.content as ExplainContent} />;
     case 'examples':
-      return <Examples c={response.content as ExamplesContent} />;
+      return <Examples c={response.content as ExamplesContent} id={id} />;
     case 'compare':
-      return <Compare c={response.content as CompareContent} />;
+      return <Compare c={response.content as CompareContent} id={id} />;
     case 'context':
-      return <Context c={response.content as ContextContent} />;
+      return <Context c={response.content as ContextContent} id={id} />;
     case 'exercises':
-      return <Exercises key={response.generatedAt} c={response.content as ExercisesContent} />;
+      return <Exercises key={response.generatedAt} c={response.content as ExercisesContent} id={id} />;
     case 'mistakes':
       return <Mistakes c={response.content as MistakesContent} wordsById={wordsById} onAction={onAction} />;
   }

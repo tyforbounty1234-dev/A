@@ -4,6 +4,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../state/AuthProvider';
 import { LearningProvider } from '../state/LearningProvider';
 import { TutorProvider } from '../state/TutorProvider';
+import { VoiceProvider } from '../state/VoiceProvider';
 import { Loading } from '../ui/components';
 import { usePalette } from '../ui/theme';
 
@@ -41,8 +42,10 @@ export default function RootLayout() {
       <AuthProvider>
         <LearningProvider>
           <TutorProvider>
-            <StatusBar style="auto" />
-            <RootNavigator />
+            <VoiceProvider>
+              <StatusBar style="auto" />
+              <RootNavigator />
+            </VoiceProvider>
           </TutorProvider>
         </LearningProvider>
       </AuthProvider>

@@ -25,7 +25,7 @@ const TARGETS = [
   {
     name: 'edge',
     out: 'supabase/functions/_shared/lexicore',
-    entries: ['domain/ai/tutorCore.ts', 'data/remote/mappers.ts'],
+    entries: ['domain/ai/tutorCore.ts', 'data/remote/mappers.ts', 'domain/voice/voiceCore.ts'],
     deno: true,
     packages: [],
     json: false,

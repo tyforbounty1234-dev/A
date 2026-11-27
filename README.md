@@ -105,15 +105,37 @@ supabase functions deploy ai-tutor
 
 Without these steps the app still works. The AI Tutor tab then shows the offline mistake analysis and a dictionary-only comparison, and marks AI as off.
 
+### Enabling the AI voice (ElevenLabs)
+
+The tutor's English sentences (examples, comparisons, paraphrases, corrected exercise sentences) can be read aloud. The `voice` Edge Function picks how each sentence should sound, and ElevenLabs speaks it. The keys stay on the server.
+
+```bash
+supabase db push                                         # includes the voice migration (caches + quota)
+supabase secrets set ELEVENLABS_API_KEY=...              # required
+supabase secrets set ELEVENLABS_VOICE_ID=...             # required: the one voice used for every emotion
+supabase secrets set VOICE_TICKET_SECRET=$(openssl rand -hex 32)   # required: signs audio links
+supabase secrets set ELEVENLABS_MODEL=eleven_multilingual_v2      # optional (default)
+supabase secrets set VOICE_DAILY_CHARS=5000              # optional: characters per user per 24 h
+supabase functions deploy voice --no-verify-jwt          # the audio link is played by a media player
+```
+
+`--no-verify-jwt` is needed because a media player cannot send a session header. The function still checks the session on every POST, and audio is served only for a signed link that expires after an hour.
+
+If `OPENAI_API_KEY` is set (the same secret as the tutor), a model reads the whole exchange to decide how each sentence should sound. Without it, the built-in contextual analyser is used.
+
+Pick a General American English voice with a clear, warm, medium-pitched tone in the ElevenLabs voice library, and use its id. The player shows "AI生成の音声" wherever audio plays. Each audio response also carries `X-AI-Generated: true`.
+
+Playback uses `expo-audio`, which is included in Expo Go. A development build is not needed.
+
 ## Checks
 
 | Command | What it checks |
 |---|---|
 | `npm run typecheck` | TypeScript strict mode, with `noUncheckedIndexedAccess` |
-| `npm test` | 146 Jest tests: domain logic, the offline sync store, 120-day simulated learners for adaptive scheduling, and the AI tutor (validation, prompts, server flow, client) |
-| `npm run test:db` | 98 database checks against a throwaway local PostgreSQL: RLS isolation, idempotency, ordering safety, immutable history, seed idempotency, AI content and quota rules, invite-only sign-up, LP awards, shop, reactions, notifications |
+| `npm test` | 181 Jest tests: domain logic, the offline sync store, 120-day simulated learners for adaptive scheduling, the AI tutor (validation, prompts, server flow, client) and the voice layer (emotion analysis, transitions, voice bounds, tickets, caching, playback queue) |
+| `npm run test:db` | 105 database checks against a throwaway local PostgreSQL: RLS isolation, idempotency, ordering safety, immutable history, seed idempotency, AI content and quota rules, voice quota and caches, invite-only sign-up, LP awards, shop, reactions, notifications |
 | `cd web && npm run typecheck && npm run build` | The web app: strict TypeScript and a production build |
-| `npm run test:edge` | Deno typecheck and 8 tests of the `ai-tutor` function's HTTP layer and OpenAI client, against a local fake OpenAI server |
+| `npm run test:edge` | Deno typecheck and tests of the `ai-tutor` function (8) and the `voice` function (6: streaming, caching, Range, quota, ElevenLabs adapter), against local fake OpenAI and ElevenLabs servers |
 | `npm run vocab:check` | The generated vocabulary files match `data/vocabulary.source.json` |
 | `npm run shared:check` | The Edge Function's and the web app's copies of the shared code match `src/` |
 | `npm run verify` | vocab check, shared-code check, typecheck and unit tests together |
@@ -150,6 +172,7 @@ supabase/
   migrations/          Schema, indexes, RLS, submit_review RPC, AI tables
   seed.sql             Generated vocabulary upsert
   functions/ai-tutor/  Edge Function (Deno): auth, OpenAI call, data access
+  functions/voice/     Edge Function (Deno): emotion planning, ElevenLabs streaming, audio cache
   functions/_shared/   Generated copy of src/domain/ai and its imports (npm run shared:sync)
 data/vocabulary.source.json   The one source of vocabulary data
 scripts/                      Vocabulary generator, shared-code sync, database and Edge Function test runners
@@ -272,6 +295,66 @@ The tutor never schedules reviews; scheduling stays with SM-2. The dictionary is
 - The full path was run in a browser: app → `functions/v1/ai-tutor` → real handler, data access and OpenAI client.
 - Supabase and OpenAI were replaced by local fakes, and the fake model returned canned JSON.
 - Answer quality from a real OpenAI model has not been evaluated yet.
+
+## Voice output layer
+
+The voice layer is a separate output step. It does not change the AI tutor's prompts, models or answers.
+
+```
+VoiceSystem (app: src/services/VoiceSystem.ts)
+ ├─ EmotionController   src/domain/voice/emotion.ts      decides emotion, intensity, pace and warmth
+ │   └─ transitions     src/domain/voice/transitions.ts  smooths changes between sentences
+ ├─ VoiceProfile        src/domain/voice/profile.ts      one fixed voice, with delivery limits
+ ├─ TTSProvider         src/domain/voice/tts.ts          interface; ElevenLabs adapter in supabase/functions/voice/elevenlabs.ts
+ └─ AudioStreamer       src/services/AudioStreamer.ts    playback queue and controls; expo-audio backend
+```
+
+**Flow**
+
+1. The app sends the English sentences to `POST /voice` with context:
+   - what produced them (the tutor action);
+   - the Japanese explanation around them (context only, never spoken);
+   - the learner's last answer, mistake streak and recent accuracy, as numbers only;
+   - how the previous sentence sounded.
+2. The server analyses the exchange and returns one validated directive per sentence, for example `{"text": "...", "emotion": "encouraging", "intensity": 0.65, "pace": "natural", "warmth": 0.85}`. It also returns a signed audio link for each sentence.
+3. The player streams `GET /voice/audio?t=...` and preloads the next sentence while one plays.
+
+**Emotion analysis**
+- With the model, the analysis looks at the whole exchange.
+- Without it, a contextual analyser combines:
+  - the sentence's role (example, exercise, feedback, paraphrase);
+  - the learner's situation;
+  - the sentence's form;
+  - a weak reading of the sentence's mood, which handles negation.
+- A positive word alone cannot override the situation. For example, "Great effort, but…" after a wrong answer still sounds empathetic.
+- Model output that fails validation is replaced by the contextual result for that sentence.
+
+**Voice consistency**
+- The voice id and similarity setting never change.
+- Emotions only shift stability, style and speed, within fixed bounds.
+- Each emotion has an intensity ceiling, for example 0.65 for excited and 0.55 for sad.
+- A strong emotion does not flip straight into a distant one.
+- Warmth and pace change gradually.
+
+**Inline cues**
+- With `eleven_v3` or `eleven_v4*`, a short cue such as `[encouragingly]` is added, but only when the intensity is at least 0.4.
+- Users cannot inject cues, because bracketed text is rejected.
+
+**No repeated generation**
+- The analysis is cached by exchange.
+- Audio is cached in a private bucket, keyed by text, directive, voice and model.
+- Cached audio supports Range requests.
+- The device keeps plans and loaded players, so replaying does not fetch again.
+
+**Errors**
+- The ElevenLabs adapter retries a transient failure once. The player retries a failed sentence once.
+- Errors are shown in Japanese.
+- If an ElevenLabs quota or outage occurs, the function returns 503 and the rest of the app keeps working.
+
+**Testing note**
+- The full path was tested against local fake ElevenLabs and OpenAI servers.
+- Playback is tested with a fake player.
+- Real ElevenLabs audio and playback on real devices have not been tested yet.
 
 ## Data model
 

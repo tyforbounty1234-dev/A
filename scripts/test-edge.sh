@@ -6,3 +6,6 @@ cd "$(dirname "$0")/../supabase/functions/ai-tutor"
 if command -v deno >/dev/null 2>&1; then DENO=(deno); else DENO=(npx --yes deno@2.9.6); fi
 "${DENO[@]}" check index.ts handler.test.ts
 "${DENO[@]}" test --allow-net=127.0.0.1 --allow-read=../../../src --allow-env handler.test.ts
+cd ../voice
+"${DENO[@]}" check index.ts handler.test.ts
+"${DENO[@]}" test --allow-net=127.0.0.1 --allow-env handler.test.ts

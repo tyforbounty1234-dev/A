@@ -277,6 +277,35 @@ end $$;
 select pg_temp.check(true, 'clients cannot read the AI usage log');
 reset role;
 
+-- Voice: per-user daily character budget and server-only caches.
+select pg_temp.as_service();
+select pg_temp.check(public.reserve_voice_chars('33333333-3333-3333-3333-333333333333', 60, 100), 'service reserves voice characters');
+select pg_temp.check(not public.reserve_voice_chars('33333333-3333-3333-3333-333333333333', 50, 100), 'daily voice character limit is enforced');
+select pg_temp.check(public.reserve_voice_chars('33333333-3333-3333-3333-333333333333', 40, 100), 'voice budget can be used up exactly');
+select pg_temp.check(public.reserve_voice_chars('44444444-4444-4444-4444-444444444444', 100, 100), 'voice limit is per user');
+insert into public.voice_analyses (cache_key, analysis) values (repeat('e', 64), '{"analyzer":"contextual","items":[]}');
+select pg_temp.check((select count(*) from public.voice_analyses) = 1, 'service stores voice analyses');
+reset role;
+select pg_temp.as_user('33333333-3333-3333-3333-333333333333');
+do $$ begin
+  perform public.reserve_voice_chars('33333333-3333-3333-3333-333333333333', 1, 100000);
+  raise exception 'FAILED: client reserved voice quota';
+exception when insufficient_privilege then null;
+end $$;
+select pg_temp.check(true, 'clients cannot call the voice quota function');
+do $$ begin
+  perform count(*) from public.voice_usage;
+  raise exception 'FAILED: client read the voice usage log';
+exception when insufficient_privilege then null;
+end $$;
+do $$ begin
+  perform count(*) from public.voice_analyses;
+  raise exception 'FAILED: client read voice analyses';
+exception when insufficient_privilege then null;
+end $$;
+select pg_temp.check(true, 'clients cannot read voice usage or analyses');
+reset role;
+
 select pg_temp.as_user(null);
 do $$ begin
   perform count(*) from public.ai_generations;

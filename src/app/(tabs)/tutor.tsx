@@ -15,6 +15,7 @@ import { DictionaryCompare } from '../../ui/tutor/DictionaryCompare';
 import { compareCandidates } from '../../ui/tutor/compareCandidates';
 import { RecommendationRow, TutorResultView } from '../../ui/tutor/TutorResult';
 import { WordDetails } from '../../ui/WordDetails';
+import { VoiceStatusBar } from '../../ui/voice/SpeakButton';
 
 type WordAction = Exclude<TutorKind, 'mistakes'>;
 const ACTIONS: { kind: WordAction; label: string }[] = [
@@ -337,6 +338,7 @@ function ResultCard({
           </T>
         </View>
       )}
+      {shown && <VoiceStatusBar />}
       {shown && <TutorResultView response={shown} wordsById={wordsById} onAction={onAction} />}
       {state.status !== 'loading' && (
         <Row style={{ justifyContent: 'space-between', alignItems: 'center' }}>
